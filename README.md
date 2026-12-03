@@ -1,10 +1,50 @@
 # VPP SNMP Agent (Go)
 
-Go replacement for the [Python `vpp-snmp-agent`](https://github.com/pimvanpelt/vpp-snmp-agent).
-It exposes the IF-MIB to Net-SNMP over the [AgentX](https://datatracker.ietf.org/doc/html/rfc2257)
-protocol by periodically polling VPP, rewriting `ifName`/`ifAlias` the same way the Python
-agent does. The Python implementation is left in `/root/vpp-snmp-agent` (not deleted); this
-repo builds a single static binary with no runtime Python dependency.
+Community-maintained Go agent that exposes VPP's interface statistics (IF-MIB) to
+Net-SNMP over [AgentX](https://datatracker.ietf.org/doc/html/rfc2257). It periodically polls
+VPP and rewrites `ifName`/`ifAlias` the same way the upstream Python agent does, but ships as a
+single static binary with no Python or PyInstaller runtime dependency.
+
+Origin: derived from the Python [`vpp-snmp-agent`](https://github.com/pimvanpelt/vpp-snmp-agent)
+by Pim van Pelt (BSD-2-Clause); the AgentX client is a Go port of pyagentx by Rayed A.
+Alrashed. See `LICENSE`.
+
+## SNMP versions supported
+
+This agent speaks **AgentX to a local SNMP master (snmpd)**, not SNMP to the network. The SNMP
+version seen by your NMS is therefore decided by `snmpd`, and all three are supported:
+
+| SNMP version | Works | Notes |
+| --- | --- | --- |
+| v1 (RFC 1157) | yes | GET/GETNEXT; 32-bit counters only (ifTable columns 10-20) |
+| v2c (RFC 1901) | yes, recommended | GETBULK supported, so walks are fast; 64-bit counters via ifXTable (ifHC*) |
+| v3 (RFC 3411-3415) | yes | USM auth/priv handled by snmpd; the agent only sees AgentX |
+
+AgentX subagent support: `GET`, `GETNEXT`, `GETBULK` (non-repeaters + max-repetitions),
+`PING`, and `OPEN`/`REGISTER`/`CLOSE`. Write PDUs (`SET`, `TESTSET`, ...) are not implemented,
+the MIB is read-only.
+
+Example v2c and v3 `snmpd.conf` fragments (auth happens in snmpd, not here):
+```
+# v2c
+rocommunity public 127.0.0.1
+doNotLogTCPNon-ENDOFTCPConnections yes
+
+# v3 (add a user, then grant read access)
+createUser monitoring SHA "authpass" AES "privpass"
+rouser monitoring priv
+```
+The AgentX socket is separate from the SNMP transport:
+```
+master  agentx
+agentXSocket tcp:localhost:705,unix:/var/agentx-dataplane/master
+```
+
+Verify from the host (v2c and v3 examples):
+```
+snmpwalk -v2c -c public localhost 1.3.6.1.2.1.2.2.1.2
+snmpwalk -v3 -l authPriv -u monitoring -a SHA -A authpass -x AES -X privpass localhost 1.3.6.1.2.1.31.1.1.1.6
+```
 
 ## Requirements
 
@@ -116,8 +156,10 @@ sudo systemctl enable --now snmpd-dataplane
 sudo systemctl enable --now vpp-snmp-agent
 ```
 
-## Support
+## Support and contributions
 
-Compatible only with the current production VPP release on
-[Gerrit](https://gerrit.fd.io/r/q/repo:vpp); backward compatibility is not a goal. Bug
-reports against the code are welcome; end-user support is not provided. See `LICENSE`.
+This is a community project: issues and pull requests are welcome at
+<https://github.com/Santainetwork/vpp-snmp-agent/issues>. No commercial support or SLA is
+implied. Compatible only with the current production VPP release on
+[Gerrit](https://gerrit.fd.io/r/q/repo:vpp); backward compatibility is not a goal. Bug reports
+against the code are welcome. See `LICENSE`.

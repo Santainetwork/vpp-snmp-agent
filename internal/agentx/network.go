@@ -15,6 +15,10 @@ import (
 // NetworkError is returned when the AgentX connection breaks mid-operation.
 var NetworkError = errors.New("agentx: network error")
 
+// maxBulkRepetitions caps GETBULK expansion so one request cannot build a
+// huge response from a small MIB.
+const maxBulkRepetitions = 64
+
 // Network is the port of class Network in network.py: one AgentX session over
 // a TCP or Unix socket, holding the currently served dataset.
 type Network struct {
@@ -194,7 +198,10 @@ func (n *Network) Start(oidList []string) error {
 // served dataset. It returns nil on read timeout and an error wrapping
 // NetworkError when the connection breaks.
 func (n *Network) Run(timeout time.Duration) error {
-	if !n.IsConnected() {
+	n.mu.RLock()
+	connected := n.connected
+	n.mu.RUnlock()
+	if !connected {
 		return NetworkError
 	}
 	request, err := n.recvPDU(time.Now().Add(timeout))
@@ -225,6 +232,43 @@ func (n *Network) Run(timeout time.Duration) error {
 				response.Values = append(response.Values, data[oid])
 			} else {
 				response.Values = append(response.Values, VarBind{Type: TYPE_ENDOFMIBVIEW, Name: r.StartOID, Value: uint32(0)})
+			}
+		}
+	case PDU_GETBULK:
+		nonRep := int(request.NonRepeaters)
+		maxRep := int(request.MaxRepetitions)
+		if nonRep > len(request.RangeList) {
+			nonRep = len(request.RangeList)
+		}
+		maxRep = min(maxRep, maxBulkRepetitions)
+		data, idx := n.snapshot()
+		for _, r := range request.RangeList[:nonRep] {
+			oid := getNextOID(idx, data, r.StartOID, r.EndOID)
+			if oid != "" {
+				response.Values = append(response.Values, data[oid])
+			} else {
+				response.Values = append(response.Values, VarBind{Type: TYPE_ENDOFMIBVIEW, Name: r.StartOID})
+			}
+		}
+		repeaters := request.RangeList[nonRep:]
+		cursor := make([]string, len(repeaters))
+		for i, r := range repeaters {
+			cursor[i] = r.StartOID
+		}
+		for rep := 0; rep < maxRep; rep++ {
+			allDone := true
+			for i := range repeaters {
+				oid := getNextOID(idx, data, cursor[i], repeaters[i].EndOID)
+				if oid == "" {
+					response.Values = append(response.Values, VarBind{Type: TYPE_ENDOFMIBVIEW, Name: cursor[i]})
+					continue
+				}
+				allDone = false
+				cursor[i] = oid
+				response.Values = append(response.Values, data[oid])
+			}
+			if allDone {
+				break
 			}
 		}
 	default:

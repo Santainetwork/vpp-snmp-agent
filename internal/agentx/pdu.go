@@ -16,6 +16,7 @@ const (
 	PDU_REGISTER uint32 = 3
 	PDU_GET      uint32 = 5
 	PDU_GETNEXT  uint32 = 6
+	PDU_GETBULK  uint32 = 7
 	PDU_PING     uint32 = 13
 	PDU_RESPONSE uint32 = 18
 )
@@ -93,6 +94,9 @@ type PDU struct {
 	ErrorIndex    uint16
 	Values        []VarBind
 	RangeList     []SearchRange
+	// NonRepeaters/MaxRepetitions are the GETBULK payload header fields.
+	NonRepeaters   uint16
+	MaxRepetitions uint16
 	// OID is the registration sub-tree, used only when encoding REGISTER.
 	OID string
 }
@@ -388,6 +392,21 @@ func DecodePDU(buf []byte) (*PDU, error) {
 				return nil, err
 			}
 			p.RangeList = append(p.RangeList, SearchRange{StartOID: start, EndOID: end, Include: include})
+			d = rest
+		}
+	case PDU_GETBULK:
+		if len(d) < 4 {
+			return nil, fmt.Errorf("agentx: short getbulk header")
+		}
+		p.NonRepeaters = binary.BigEndian.Uint16(d)
+		p.MaxRepetitions = binary.BigEndian.Uint16(d[2:])
+		d = d[4:]
+		for len(d) > 0 {
+			start, include, rest, err := decodeOID(d)
+			if err != nil {
+				return nil, err
+			}
+			p.RangeList = append(p.RangeList, SearchRange{StartOID: start, EndOID: start, Include: include})
 			d = rest
 		}
 	}
