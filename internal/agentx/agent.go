@@ -27,9 +27,10 @@ type Agent struct {
 	lastUpdate time.Time
 	stopCh     chan struct{}
 	doneCh     chan struct{}
-	// lastMsg deduplicates the reconnect loop so a master agent that is down
-	// logs once instead of once per second.
-	lastMsg string
+	// lastMsg/lastMsgAt throttle the reconnect loop so a master agent that is
+	// down cannot fill the journal.
+	lastMsg   string
+	lastMsgAt time.Time
 }
 
 // NewAgent constructs an Agent for serverAddress. setup is called once before
@@ -104,15 +105,14 @@ func (a *Agent) Run() error {
 		}
 
 		if !a.net.IsConnected() {
-			a.logOnce("opening AgentX connection")
 			if err := a.net.Start(a.oidList); err != nil {
-				a.logOnce("connect failed (retrying every second): " + err.Error())
+				a.logThrottled("connect failed (retrying): " + err.Error())
 				if !sleepOrStop(a.stopCh, time.Second) {
 					return nil
 				}
 				continue
 			}
-			a.logOnce("AgentX session open")
+			a.logThrottled("AgentX session open")
 		}
 
 		a.mu.Lock()
@@ -120,7 +120,7 @@ func (a *Agent) Run() error {
 		a.mu.Unlock()
 		if stale {
 			if !a.update() {
-				a.logOnce("update failed, keeping previous dataset")
+				a.logThrottled("update failed, keeping previous dataset")
 				if !sleepOrStop(a.stopCh, time.Second) {
 					return nil
 				}
@@ -137,14 +137,15 @@ func (a *Agent) Run() error {
 	}
 }
 
-// logOnce emits msg only when it differs from the previous one, so persistent
-// failures do not flood the journal every second.
-func (a *Agent) logOnce(msg string) {
+// logThrottled emits msg when it changes, or when the same failure has not been
+// reported for 5 minutes. A down master agent retries every second, and logging
+// each attempt would flood the journal.
+func (a *Agent) logThrottled(msg string) {
 	a.mu.Lock()
-	duplicate := msg == a.lastMsg
-	a.lastMsg = msg
+	quiet := msg == a.lastMsg && time.Since(a.lastMsgAt) < 5*time.Minute
+	a.lastMsg, a.lastMsgAt = msg, time.Now()
 	a.mu.Unlock()
-	if !duplicate {
+	if !quiet {
 		log.Printf("[agentx] %s", msg)
 	}
 }

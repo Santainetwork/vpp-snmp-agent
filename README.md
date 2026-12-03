@@ -186,16 +186,31 @@ A single-namespace setup is possible with no VPP `linux-cp` and no namespace: th
 `snmpd` plus `vpp-snmp-agent` in the host namespace (skip both template units, keep
 `master agentx` + `agentXSocket tcp:localhost:705` in `snmpd.conf`).
 
-### "Error opening specified endpoint" / connection refused
+### Troubleshooting
 
-Two failures look similar in the journal:
+Run the bundled doctor instead of guessing:
+```
+sudo ./scripts/doctor.sh            # checks every namespace
+sudo ./scripts/doctor.sh dataplane  # or one specific namespace
+```
+It verifies `master agentx`, `agentXSocket tcp:localhost:705`, duplicate `agentaddress` lines,
+whether `lo` is up with `127.0.0.1`/`::1` inside the namespace, whether port 705 is actually
+listening there, and the ownership of the AgentX socket directory.
 
-- `snmpd: Error opening specified endpoint "127.0.0.1"` — `lo` is down inside the namespace, so
-  snmpd cannot bind `tcp:127.0.0.1:705`. The shipped unit runs
-  `ip netns exec <netns> ip link set lo up` first; do it manually when running by hand.
-- `vpp-snmp-agent: connect to localhost:705: connection refused` — snmpd in that namespace is not
-  running (or is not configured with `master agentx`). The agent logs this once and retries every
-  second instead of flooding the journal.
+The two failure modes it catches:
+
+- `snmpd: Error opening specified endpoint "127.0.0.1"` — `lo` is down inside the namespace (a
+  fresh namespace starts with `lo` DOWN), so snmpd cannot bind. The shipped unit runs
+  `ip netns exec <netns> ip link set lo up` first. A duplicate `agentaddress` line produces the
+  same message, because the second bind fails with `EADDRINUSE`.
+- `vpp-snmp-agent: connect to localhost:705: connection refused` — nothing listens there. Usually
+  `/etc/snmp/snmpd.conf` lacks the AgentX socket line. Add:
+  ```
+  master       agentx
+  agentXSocket tcp:localhost:705
+  ```
+  Without `agentXSocket`, snmpd opens the default unix socket only (`/var/agentx/master`), and the
+  agent's TCP connect is refused. The agent logs this once and retries quietly.
 
 ## Packaging
 

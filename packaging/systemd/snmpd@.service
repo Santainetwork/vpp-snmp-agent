@@ -7,10 +7,28 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStartPre=/bin/mkdir -p /var/run/agentx-dataplane/
-ExecStartPre=/usr/sbin/ip netns exec %i /usr/sbin/ip link set lo up
-NetworkNamespacePath=/var/run/netns/%i
-ExecStart=/usr/sbin/snmpd -LOw -u Debian-snmp -g vpp -I -smux,mteTrigger,mteTriggerConf -f -p /run/snmpd-%i.pid
+
+# The unit stays root because `ip netns exec` needs CAP_SYS_ADMIN; snmpd itself
+# drops privileges through -u/-g, matching the bird-dataplane pattern.
+#
+# `lo` starts DOWN in a fresh namespace. snmpd otherwise fails to bind
+# tcp:localhost:705 with "Error opening specified endpoint".
+ExecStartPre=/bin/sh -c 'ip netns exec %i ip link set lo up || true'
+
+# snmpd drops to Debian-snmp, so the AgentX socket directory must be writable by
+# that user, not just by root (the old unit created it as root and snmpd could
+# not bind the unix socket).
+ExecStartPre=/bin/sh -c 'install -d -o Debian-snmp -g vpp -m 0770 /var/run/agentx-dataplane'
+
+# `-C` keeps this file the only configuration source. Without it snmpd also
+# reads its compiled-in defaults, so an `agentaddress` present in both places is
+# bound twice and the second bind fails with EADDRINUSE -- reported misleadingly
+# as: Error opening specified endpoint "127.0.0.1"
+ExecStart=/usr/sbin/ip netns exec %i /usr/sbin/snmpd \
+  -C -c /etc/snmp/snmpd.conf \
+  -LOw -f -p /run/snmpd-%i.pid \
+  -u Debian-snmp -g vpp \
+  -I -smux,mteTrigger,mteTriggerConf
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5s

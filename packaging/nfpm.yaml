@@ -30,3 +30,7 @@ contents:
   - src: packaging/vpp-snmp-agent.yaml
     dst: /etc/vpp/vpp-snmp-agent.yaml
     type: config|noreplace
+  - src: scripts/doctor.sh
+    dst: /usr/lib/vpp-snmp-agent/doctor.sh
+    file_info:
+      mode: 0755

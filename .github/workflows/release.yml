@@ -41,8 +41,9 @@ jobs:
           go build -trimpath -ldflags="-s -w -X main.version=${version}" -o dist/vpp-snmp-agent ./cmd/vpp-snmp-agent
           cp LICENSE README.md dist/
           cp packaging/systemd/snmpd@.service packaging/systemd/vpp-snmp-agent@.service packaging/vpp-snmp-agent.yaml dist/
+          cp scripts/doctor.sh dist/
           tar -C dist -czf "dist/${archive}" vpp-snmp-agent LICENSE README.md \
-            snmpd@.service vpp-snmp-agent@.service vpp-snmp-agent.yaml
+            snmpd@.service vpp-snmp-agent@.service vpp-snmp-agent.yaml doctor.sh
           (cd dist && sha256sum "${archive}" > "${archive}.sha256")
       - name: Build deb and rpm
         env:
