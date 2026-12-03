@@ -1,0 +1,19 @@
+[Unit]
+Description=SNMP master agent for VPP dataplane (netns %i)
+Documentation=https://github.com/Santainetwork/vpp-snmp-agent
+ConditionPathExists=/etc/snmp/snmpd.conf
+ConditionPathExists=/var/run/netns/%i
+After=network.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/mkdir -p /var/run/agentx-dataplane/
+ExecStartPre=/usr/sbin/ip netns exec %i /usr/sbin/ip link set lo up
+NetworkNamespacePath=/var/run/netns/%i
+ExecStart=/usr/sbin/snmpd -LOw -u Debian-snmp -g vpp -I -smux,mteTrigger,mteTriggerConf -f -p /run/snmpd-%i.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

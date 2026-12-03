@@ -27,6 +27,9 @@ type Agent struct {
 	lastUpdate time.Time
 	stopCh     chan struct{}
 	doneCh     chan struct{}
+	// lastMsg deduplicates the reconnect loop so a master agent that is down
+	// logs once instead of once per second.
+	lastMsg string
 }
 
 // NewAgent constructs an Agent for serverAddress. setup is called once before
@@ -101,14 +104,15 @@ func (a *Agent) Run() error {
 		}
 
 		if !a.net.IsConnected() {
-			log.Println("[agentx] opening AgentX connection")
+			a.logOnce("opening AgentX connection")
 			if err := a.net.Start(a.oidList); err != nil {
-				log.Printf("[agentx] connect failed: %v", err)
+				a.logOnce("connect failed (retrying every second): " + err.Error())
 				if !sleepOrStop(a.stopCh, time.Second) {
 					return nil
 				}
 				continue
 			}
+			a.logOnce("AgentX session open")
 		}
 
 		a.mu.Lock()
@@ -116,7 +120,7 @@ func (a *Agent) Run() error {
 		a.mu.Unlock()
 		if stale {
 			if !a.update() {
-				log.Println("[agentx] update failed, keeping previous dataset")
+				a.logOnce("update failed, keeping previous dataset")
 				if !sleepOrStop(a.stopCh, time.Second) {
 					return nil
 				}
@@ -130,6 +134,18 @@ func (a *Agent) Run() error {
 				return nil
 			}
 		}
+	}
+}
+
+// logOnce emits msg only when it differs from the previous one, so persistent
+// failures do not flood the journal every second.
+func (a *Agent) logOnce(msg string) {
+	a.mu.Lock()
+	duplicate := msg == a.lastMsg
+	a.lastMsg = msg
+	a.mu.Unlock()
+	if !duplicate {
+		log.Printf("[agentx] %s", msg)
 	}
 }
 

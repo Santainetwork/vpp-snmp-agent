@@ -141,74 +141,61 @@ Without a config file, the agent enumerates all VPP interfaces and sets `ifAlias
 
 ## Running in production
 
-Meant for Ubuntu/Debian. Install snmpd, copy the unit files, then disable the default snmpd
-and bring up the dataplane namespace stack:
+Meant for Ubuntu/Debian, assuming the namespace that holds VPP's linux-cp TAPs already exists
+(created by VPP, a VPP startup script, your own unit, or `netns-dataplane.service` below).
 
+Both units are **templates**, so the namespace name is an argument:
+`snmpd@<netns>` and `vpp-snmp-agent@<netns>`. Find the name first:
 ```
-sudo cp packaging/systemd/vpp-snmp-agent.service /usr/lib/systemd/system/
-sudo cp packaging/systemd/snmpd-dataplane.service /usr/lib/systemd/system/
-sudo cp packaging/systemd/netns-dataplane.service /usr/lib/systemd/system/
-sudo cp packaging/vpp-snmp-agent.yaml /etc/vpp/vpp-snmp-agent.yaml
+ip netns list
+```
+Then, with `dataplane` as the example namespace:
+```
+sudo dpkg -i vpp-snmp-agent_<version>_amd64.deb
 sudo systemctl daemon-reload
 sudo systemctl stop snmpd && sudo systemctl disable snmpd
-# Only if nothing else already created /var/run/netns/dataplane:
-sudo systemctl enable --now netns-dataplane
-sudo systemctl enable --now snmpd-dataplane
-sudo systemctl enable --now vpp-snmp-agent
+sudo systemctl enable --now snmpd@dataplane
+sudo systemctl enable --now vpp-snmp-agent@dataplane
+```
+The tarball installer asks (or accepts `NETNS=`) and enables both for you:
+```
+curl -fsSL https://raw.githubusercontent.com/Santainetwork/vpp-snmp-agent/main/install.sh |
+  sudo NETNS=dataplane sh
 ```
 
-## Why three units (netns-dataplane, snmpd-dataplane, vpp-snmp-agent)
+If a namespace genuinely does not exist yet, `packaging/systemd/netns-dataplane.service` is an
+example unit you can copy and rename to create one. It is **not** shipped in the package; do not
+install it on a host where the namespace already exists.
 
-VPP's `linux-cp` plugin puts its TAP interfaces inside a dedicated network namespace (here
+## Why two units (snmpd@, vpp-snmp-agent@)
+
+VPP's `linux-cp` plugin puts its TAP interfaces inside a network namespace (commonly
 `dataplane`), not in the host namespace. Everything that must talk to those interfaces has to be
 *inside* that namespace:
 
 | Unit | Namespace | Job |
 | --- | --- | --- |
-| `netns-dataplane` | creates `dataplane` | Creates/keeps the namespace alive via `PrivateNetwork=yes`, then bind-mounts it to `/var/run/netns/dataplane` so other units can join it |
-| `snmpd-dataplane` | `dataplane` | The SNMP master agent. Listens for SNMP on the dataplane addresses (the ones your NMS can reach through VPP) and listens for AgentX on `tcp:localhost:705` *inside* that namespace |
-| `vpp-snmp-agent` | `dataplane` | The subagent. Also inside the namespace, so `localhost:705` is the dataplane snmpd, and `/run/vpp/*.sock` (bind-mounted by VPP) is reachable |
+| `snmpd@<netns>` | as given | The SNMP master agent. Brings `lo` up, then listens for SNMP on the dataplane addresses (the ones your NMS can reach through VPP) and for AgentX on `tcp:localhost:705` *inside* that namespace |
+| `vpp-snmp-agent@<netns>` | as given | The subagent. Also inside the namespace, so `localhost:705` is that namespace's snmpd, and `/run/vpp/*.sock` (bind-mounted by VPP) is reachable |
 
 If snmpd ran in the host namespace instead, it would only see host interfaces, not the VPP
 linux-cp TAPs, and `ifAlias`/`ifName` would never match what VPP sees. That is why the stock
-`snmpd` unit is stopped and replaced by `snmpd-dataplane`.
+`snmpd` unit is stopped and replaced by `snmpd@<netns>`.
 
 A single-namespace setup is possible with no VPP `linux-cp` and no namespace: then just run
-`snmpd` plus `vpp-snmp-agent` in the host namespace (skip `netns-dataplane` and
-`snmpd-dataplane`, keep `master agentx` + `agentXSocket tcp:localhost:705` in `snmpd.conf`).
+`snmpd` plus `vpp-snmp-agent` in the host namespace (skip both template units, keep
+`master agentx` + `agentXSocket tcp:localhost:705` in `snmpd.conf`).
 
-### If the namespace already exists
+### "Error opening specified endpoint" / connection refused
 
-`netns-dataplane.service` is **opt-in and non-destructive**: it has
-`ConditionPathExists=!/var/run/netns/dataplane`, so when `/var/run/netns/dataplane` already
-exists (created by VPP, a VPP startup script, or another unit) the unit is skipped and the
-existing namespace is used as-is. It also has no `ExecStop`, so `systemctl stop` never deletes
-a namespace other services are using.
+Two failures look similar in the journal:
 
-`snmpd-dataplane.service` and `vpp-snmp-agent.service` both carry
-`ConditionPathExists=/var/run/netns/dataplane`, so they simply do not start if no namespace is
-present instead of failing or creating one.
-
-Check what you have before installing:
-```
-ip netns list                      # is 'dataplane' there?
-readlink /var/run/netns/dataplane  # is it a mountpoint/bind of some pid?
-systemctl status netns-dataplane vpp-snmp-agent 2>&1 | head
-```
-If the namespace exists and is managed elsewhere, install the package and just enable the two
-units that matter:
-```
-sudo systemctl enable --now snmpd-dataplane vpp-snmp-agent
-```
-Only enable `netns-dataplane` on hosts where nothing else creates the namespace.
-
-If your namespace is *not* named `dataplane`, override the namespace per drop-in instead of
-editing units (which the package would overwrite on upgrade):
-```
-sudo systemctl edit snmpd-dataplane vpp-snmp-agent
-# [Service]
-# NetworkNamespacePath=/var/run/netns/<your-ns>
-```
+- `snmpd: Error opening specified endpoint "127.0.0.1"` — `lo` is down inside the namespace, so
+  snmpd cannot bind `tcp:127.0.0.1:705`. The shipped unit runs
+  `ip netns exec <netns> ip link set lo up` first; do it manually when running by hand.
+- `vpp-snmp-agent: connect to localhost:705: connection refused` — snmpd in that namespace is not
+  running (or is not configured with `master agentx`). The agent logs this once and retries every
+  second instead of flooding the journal.
 
 ## Packaging
 
@@ -232,11 +219,11 @@ sudo rpm -i vpp-snmp-agent-${V#v}-1.x86_64.rpm
 ```
 Per-arch checksums are attached as `SHA256SUMS-amd64` / `SHA256SUMS-arm64`.
 
-Both ship `/usr/sbin/vpp-snmp-agent`, the three systemd units, and
+Both ship `/usr/sbin/vpp-snmp-agent`, the two template systemd units, and
 `/etc/vpp/vpp-snmp-agent.yaml` (marked as a config file, so upgrades keep local edits).
 Debian packages depend on `snmpd`. Enable the stack after install:
 ```
-sudo systemctl enable --now netns-dataplane snmpd-dataplane vpp-snmp-agent
+sudo systemctl enable --now snmpd@<netns> vpp-snmp-agent@<netns>
 ```
 
 Build packages locally: `make package` (requires `nfpm`, `go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest`).

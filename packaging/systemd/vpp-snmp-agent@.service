@@ -1,13 +1,15 @@
 [Unit]
-Description=SNMP AgentX Daemon for VPP dataplane statistics (Go)
+Description=SNMP AgentX subagent for VPP (netns %i)
 Documentation=https://github.com/Santainetwork/vpp-snmp-agent
 ConditionPathExists=/etc/snmp/snmpd.conf
-ConditionPathExists=/var/run/netns/dataplane
+# %i is the network namespace name passed to the instance, e.g.
+#   systemctl enable --now vpp-snmp-agent@dataplane
+ConditionPathExists=/var/run/netns/%i
 After=network.target
 
 [Service]
 Type=simple
-NetworkNamespacePath=/var/run/netns/dataplane
+NetworkNamespacePath=/var/run/netns/%i
 ExecStart=/usr/sbin/vpp-snmp-agent -a localhost:705 -p 30s -c /etc/vpp/vpp-snmp-agent.yaml
 User=Debian-snmp
 Group=vpp

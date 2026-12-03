@@ -2,6 +2,7 @@
 # Install prebuilt vpp-snmp-agent from GitHub Releases.
 # Usage: ./install.sh [VERSION]        e.g. ./install.sh v0.1.0
 #        VERSION=v0.1.0 ./install.sh  # or via env
+#        NETNS=dataplane ./install.sh # skip the namespace prompt
 set -eu
 
 REPO="Santainetwork/vpp-snmp-agent"
@@ -45,6 +46,64 @@ tar -xzf "$TMP/$ARCHIVE" -C "$TMP"
 mkdir -p "$PREFIX"
 install -m 0755 "$TMP/$BIN" "$PREFIX/$BIN"
 
+# Units and example config travel in the archive, so a tarball install gets the
+# same layout as the .deb (skip silently if a release predates this).
+for unit in vpp-snmp-agent@.service snmpd@.service; do
+	[ -f "$TMP/$unit" ] && install -m 0644 "$TMP/$unit" "/usr/lib/systemd/system/$unit"
+done
+if [ -f "$TMP/vpp-snmp-agent.yaml" ] && [ ! -f /etc/vpp/vpp-snmp-agent.yaml ]; then
+	mkdir -p /etc/vpp
+	install -m 0644 "$TMP/vpp-snmp-agent.yaml" /etc/vpp/vpp-snmp-agent.yaml
+fi
+
 echo "Installed $PREFIX/$BIN ($VERSION, linux/$ARCH)"
 "$PREFIX/$BIN" -version
-echo "Next: install vpp-snmp-agent.service or run '$BIN -a localhost:705 -p 30s -c /etc/vpp/vpp-snmp-agent.yaml'"
+
+# ---------------------------------------------------------------------------
+# Pick the network namespace VPP's linux-cp TAPs live in. The units are
+# templates (snmpd@.service, vpp-snmp-agent@.service), so the namespace name is
+# an argument: systemctl enable --now vpp-snmp-agent@<netns>
+# ---------------------------------------------------------------------------
+detect_netns() {
+	[ -n "${NETNS:-}" ] && { echo "$NETNS"; return; }
+	names=$(ip netns list 2>/dev/null | awk '{print $1}') || names=""
+	[ -z "$names" ] && return
+	for n in $names; do
+		[ "$n" = dataplane ] && { echo dataplane; return; }
+	done
+	# exactly one namespace: unambiguous
+	[ "$(echo "$names" | wc -l)" -eq 1 ] && { echo "$names"; return; }
+	# several: ask when interactive, otherwise stay silent
+	if [ -t 0 ]; then
+		printf 'Network namespaces found:\n' >&2
+		echo "$names" | sed 's/^/  - /' >&2
+		printf 'Which namespace holds the VPP linux-cp interfaces? ' >&2
+		read -r answer
+		echo "$answer"
+	fi
+}
+
+NS=$(detect_netns || true)
+
+if [ -z "$NS" ]; then
+	echo
+	echo "Could not determine the VPP linux-cp network namespace automatically."
+	echo "Check with: ip netns list"
+	echo "Then enable the template units with that name, for example:"
+	echo "  sudo systemctl enable --now snmpd@dataplane vpp-snmp-agent@dataplane"
+	exit 0
+fi
+
+echo "Using network namespace: ${NS}"
+
+if [ -f /usr/lib/systemd/system/vpp-snmp-agent@.service ]; then
+	systemctl daemon-reload
+	systemctl enable --now "snmpd@${NS}" "vpp-snmp-agent@${NS}"
+	echo "Enabled snmpd@${NS} and vpp-snmp-agent@${NS}"
+	systemctl --no-pager status "vpp-snmp-agent@${NS}" | head -5 || true
+else
+	echo "Package units not found. To install them:"
+	echo "  sudo dpkg -i vpp-snmp-agent_${VERSION#v}_${ARCH}.deb"
+	echo "Or run manually inside the namespace:"
+	echo "  sudo ip netns exec ${NS} ${PREFIX}/${BIN} -a localhost:705 -p 30s -c /etc/vpp/vpp-snmp-agent.yaml"
+fi

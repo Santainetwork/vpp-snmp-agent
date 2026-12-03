@@ -23,12 +23,10 @@ contents:
     dst: /usr/sbin/vpp-snmp-agent
     file_info:
       mode: 0755
-  - src: packaging/systemd/vpp-snmp-agent.service
-    dst: /usr/lib/systemd/system/vpp-snmp-agent.service
-  - src: packaging/systemd/netns-dataplane.service
-    dst: /usr/lib/systemd/system/netns-dataplane.service
-  - src: packaging/systemd/snmpd-dataplane.service
-    dst: /usr/lib/systemd/system/snmpd-dataplane.service
+  - src: packaging/systemd/vpp-snmp-agent@.service
+    dst: /usr/lib/systemd/system/vpp-snmp-agent@.service
+  - src: packaging/systemd/snmpd@.service
+    dst: /usr/lib/systemd/system/snmpd@.service
   - src: packaging/vpp-snmp-agent.yaml
     dst: /etc/vpp/vpp-snmp-agent.yaml
     type: config|noreplace
