@@ -34,3 +34,7 @@ contents:
     dst: /usr/lib/vpp-snmp-agent/doctor.sh
     file_info:
       mode: 0755
+  - src: scripts/prepare-agentx-dir.sh
+    dst: /usr/lib/vpp-snmp-agent/prepare-agentx-dir.sh
+    file_info:
+      mode: 0755

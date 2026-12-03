@@ -8,6 +8,8 @@ set -eu
 REPO="Santainetwork/vpp-snmp-agent"
 BIN="vpp-snmp-agent"
 PREFIX="${PREFIX:-/usr/sbin}"
+UNIT_DIR="${UNIT_DIR:-/usr/lib/systemd/system}"
+SNMP_CONF="${SNMP_CONF:-/etc/snmp/snmpd.conf}"
 
 [ "$(id -u)" -eq 0 ] || { echo "error: run as root" >&2; exit 1; }
 
@@ -49,8 +51,14 @@ install -m 0755 "$TMP/$BIN" "$PREFIX/$BIN"
 # Units and example config travel in the archive, so a tarball install gets the
 # same layout as the .deb (skip silently if a release predates this).
 for unit in vpp-snmp-agent@.service snmpd@.service; do
-	[ -f "$TMP/$unit" ] && install -m 0644 "$TMP/$unit" "/usr/lib/systemd/system/$unit"
+	[ -f "$TMP/$unit" ] && install -m 0644 "$TMP/$unit" "$UNIT_DIR/$unit"
 done
+if [ -f "$TMP/doctor.sh" ] || [ -f "$TMP/prepare-agentx-dir.sh" ]; then
+	mkdir -p /usr/lib/vpp-snmp-agent
+	for s in doctor.sh prepare-agentx-dir.sh; do
+		[ -f "$TMP/$s" ] && install -m 0755 "$TMP/$s" "/usr/lib/vpp-snmp-agent/$s"
+	done
+fi
 if [ -f "$TMP/vpp-snmp-agent.yaml" ] && [ ! -f /etc/vpp/vpp-snmp-agent.yaml ]; then
 	mkdir -p /etc/vpp
 	install -m 0644 "$TMP/vpp-snmp-agent.yaml" /etc/vpp/vpp-snmp-agent.yaml
@@ -96,14 +104,56 @@ fi
 
 echo "Using network namespace: ${NS}"
 
-if [ -f /usr/lib/systemd/system/vpp-snmp-agent@.service ]; then
-	systemctl daemon-reload
-	systemctl enable --now "snmpd@${NS}" "vpp-snmp-agent@${NS}"
-	echo "Enabled snmpd@${NS} and vpp-snmp-agent@${NS}"
-	systemctl --no-pager status "vpp-snmp-agent@${NS}" | head -5 || true
+# Make snmpd actually listen for AgentX on tcp:localhost:705. Without an
+# agentXSocket line snmpd only opens the default unix socket, and the agent
+# reports the unhelpful "connection refused".
+ensure_agentx_socket() {
+	conf=$SNMP_CONF
+	[ -f "$conf" ] || { echo "warning: $conf missing (apt install snmpd)"; return; }
+	grep -q '^[[:space:]]*master[[:space:]]\+agentx' "$conf" || {
+		printf '\nmaster       agentx\n' >>"$conf"
+		echo "Added 'master agentx' to $conf"
+	}
+	if ! grep -q "tcp:localhost:705" "$conf"; then
+		cp -a "$conf" "$conf.bak.$(date +%Y%m%d%H%M%S)"
+		printf 'agentXSocket tcp:localhost:705\n' >>"$conf"
+		echo "Added 'agentXSocket tcp:localhost:705' to $conf (backup kept)"
+	fi
+}
+
+# Stop anything that would fight for udp/161 or the namespace.
+disarm_conflicting_units() {
+	for u in snmpd.socket snmpd snmpd-dataplane; do
+		if systemctl is-enabled --quiet "$u" 2>/dev/null; then
+			systemctl disable --now "$u" >/dev/null 2>&1 || true
+			echo "Disabled $u (replaced by snmpd@${NS})"
+		fi
+	done
+}
+
+ensure_agentx_socket
+disarm_conflicting_units
+
+systemctl daemon-reload
+systemctl enable --now "snmpd@${NS}" >/dev/null 2>&1 || true
+systemctl enable --now "vpp-snmp-agent@${NS}" >/dev/null 2>&1 || true
+
+# Give snmpd a moment, then verify the real thing: does it listen on 705?
+i=0
+while [ $i -lt 10 ]; do
+	ip netns exec "$NS" ss -lnt 2>/dev/null | grep -q ':705 ' && break
+	i=$((i + 1))
+	sleep 0.5
+done
+
+echo
+if ip netns exec "$NS" ss -lnt 2>/dev/null | grep -q ':705 '; then
+	echo "OK: snmpd is listening for AgentX inside '${NS}'."
+	echo "Check the agent: systemctl status vpp-snmp-agent@${NS} --no-pager | head -5"
+	echo "Walk the MIB:    snmpwalk -v2c -c public 127.0.0.1 1.3.6.1.2.1.2.2.1.2"
 else
-	echo "Package units not found. To install them:"
-	echo "  sudo dpkg -i vpp-snmp-agent_${VERSION#v}_${ARCH}.deb"
-	echo "Or run manually inside the namespace:"
-	echo "  sudo ip netns exec ${NS} ${PREFIX}/${BIN} -a localhost:705 -p 30s -c /etc/vpp/vpp-snmp-agent.yaml"
+	echo "snmpd did not open tcp:705 in '${NS}'. Diagnose with:"
+	echo "  sudo /usr/lib/vpp-snmp-agent/doctor.sh ${NS}"
+	echo "  journalctl -u snmpd@${NS} -n 30 --no-pager"
+	exit 1
 fi

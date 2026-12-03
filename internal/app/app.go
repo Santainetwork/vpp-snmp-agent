@@ -32,12 +32,18 @@ const (
 type App struct {
 	opts   Options
 	log    *slog.Logger
+	mu     sync.Mutex
 	cfg    mib.Config
 	vpp    *vpp.Client
 	agent  *agentx.Agent
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// lastPollErr throttles VPP error logging: a down VPP would otherwise log
+	// once per poll period forever.
+	lastPollErr string
+	lastPollLog time.Time
 }
 
 // New creates the app: loads YAML, connects to VPP API + statseg, prepares AgentX.
@@ -54,17 +60,21 @@ func New(opts Options) (*App, error) {
 
 	cfg, err := mib.LoadConfig(opts.ConfigPath)
 	if err != nil {
-		return nil, err
-	}
-	if opts.ConfigPath != "" {
+		// Same as the Python agent: an unreadable optional config is not fatal,
+		// the agent just serves ifAlias == ifName.
+		logger.Warn("config not loaded, continuing without it",
+			"path", opts.ConfigPath, "err", err)
+	} else if opts.ConfigPath != "" {
 		logger.Info("loaded vppcfg", "path", opts.ConfigPath)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	client := vpp.NewClient(vpp.Options{Logger: logger, PollPeriod: opts.PollPeriod})
 	if err := client.Connect(ctx); err != nil {
-		cancel()
-		return nil, fmt.Errorf("vpp connect: %w", err)
+		// Do not exit: VPP may still be starting, or the sockets may appear
+		// later. update() retries every poll period and the agent keeps
+		// serving the last dataset meanwhile.
+		logger.Warn("vpp not reachable yet, will retry", "err", err)
 	}
 
 	a := &App{
@@ -73,7 +83,20 @@ func New(opts Options) (*App, error) {
 	}
 	a.agent = agentx.NewAgent(opts.AgentAddress, opts.PollPeriod, opts.AgentXDebug,
 		a.setup, a.update)
+	a.agent.SetConnectHint(agentxHint(opts.AgentAddress))
 	return a, nil
+}
+
+// agentxHint turns the opaque "connection refused" into something actionable.
+func agentxHint(addr string) string {
+	return fmt.Sprintf(
+		"waiting for the AgentX master on %s. Ensure snmpd is running in the same "+
+			"namespace and /etc/snmp/snmpd.conf contains:\n"+
+			"    master       agentx\n"+
+			"    agentXSocket tcp:%s\n"+
+			"then: sudo systemctl restart snmpd\n"+
+			"diagnose with: sudo /usr/lib/vpp-snmp-agent/doctor.sh",
+		addr, addr)
 }
 
 func levelFor(debug bool) slog.Level {
@@ -109,10 +132,31 @@ func (a *App) setup() bool {
 func (a *App) update() *agentx.DataSet {
 	snap, err := a.snapshot()
 	if err != nil {
-		a.log.Error("vpp poll failed", "err", err)
+		a.logPollErr(err)
 		return nil
 	}
+	a.muLock(func() { a.lastPollErr, a.lastPollLog = "", time.Time{} })
 	return mib.Build(snap)
+}
+
+// muLock guards the throttling fields; AgentX calls update from its own loop.
+func (a *App) muLock(fn func()) {
+	a.mu.Lock()
+	fn()
+	a.mu.Unlock()
+}
+
+// logPollErr logs a VPP error once, then again only every 5 minutes or when the
+// message changes.
+func (a *App) logPollErr(err error) {
+	msg := err.Error()
+	a.mu.Lock()
+	quiet := msg == a.lastPollErr && time.Since(a.lastPollLog) < 5*time.Minute
+	a.lastPollErr, a.lastPollLog = msg, time.Now()
+	a.mu.Unlock()
+	if !quiet {
+		a.log.Error("vpp poll failed", "err", msg)
+	}
 }
 
 func (a *App) snapshot() (mib.Snapshot, error) {

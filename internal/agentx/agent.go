@@ -31,6 +31,10 @@ type Agent struct {
 	// down cannot fill the journal.
 	lastMsg   string
 	lastMsgAt time.Time
+	// connectHint is printed once with the first connect failure, so the
+	// operator sees what to do instead of a bare "connection refused".
+	connectHint   string
+	connectHinted bool
 }
 
 // NewAgent constructs an Agent for serverAddress. setup is called once before
@@ -107,6 +111,13 @@ func (a *Agent) Run() error {
 		if !a.net.IsConnected() {
 			if err := a.net.Start(a.oidList); err != nil {
 				a.logThrottled("connect failed (retrying): " + err.Error())
+				a.mu.Lock()
+				hint, shown := a.connectHint, a.connectHinted
+				a.connectHinted = true
+				a.mu.Unlock()
+				if hint != "" && !shown {
+					log.Print(hint)
+				}
 				if !sleepOrStop(a.stopCh, time.Second) {
 					return nil
 				}
@@ -136,6 +147,10 @@ func (a *Agent) Run() error {
 		}
 	}
 }
+
+// SetConnectHint sets a one-time explanatory message printed on the first
+// AgentX connect failure.
+func (a *Agent) SetConnectHint(hint string) { a.connectHint = hint }
 
 // logThrottled emits msg when it changes, or when the same failure has not been
 // reported for 5 minutes. A down master agent retries every second, and logging

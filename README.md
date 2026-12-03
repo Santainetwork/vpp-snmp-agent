@@ -141,6 +141,18 @@ Without a config file, the agent enumerates all VPP interfaces and sets `ifAlias
 
 ## Running in production
 
+One command does everything (installs, patches `snmpd.conf`, disables conflicting units, enables
+both template units, then verifies that port 705 really listens):
+```
+curl -fsSL https://raw.githubusercontent.com/Santainetwork/vpp-snmp-agent/main/install.sh |
+  sudo NETNS=dataplane sh
+```
+It is idempotent and backs up `snmpd.conf` before adding `master agentx` /
+`agentXSocket tcp:localhost:705`. Skip `NETNS=` to let it detect the namespace (prompts when there
+is more than one).
+
+Manual steps, if you prefer packages:
+
 Meant for Ubuntu/Debian, assuming the namespace that holds VPP's linux-cp TAPs already exists
 (created by VPP, a VPP startup script, your own unit, or `netns-dataplane.service` below).
 
