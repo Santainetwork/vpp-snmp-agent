@@ -103,6 +103,36 @@ for ns in $names; do
 		say "        then check: journalctl -u snmpd@$ns -n 30 --no-pager"
 	fi
 
+	# snmpd only reports "Error opening specified endpoint" when its listen
+	# address is already taken. Most often that is an snmpd started by another
+	# unit (stock snmpd, snmpd-dataplane, a manual run) inside the same namespace.
+	holders=$(ip netns exec "$ns" ss -lnup 2>/dev/null | grep ":161 ")
+	if [ -n "$holders" ]; then
+		pids=$(printf '%s\n' "$holders" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | sort -u)
+		if [ -z "$pids" ]; then
+			warn "port 161 inside '$ns' is in use by an unidentified process"
+			say "        snmpd@$ns will fail with 'Error opening specified endpoint'"
+			say "        find it with: sudo ip netns exec $ns ss -lnup 'sport = :161'"
+		else
+			for pid in $pids; do
+				unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$pid/cgroup" 2>/dev/null | head -1)
+				cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)
+				if [ "snmpd@${ns}.service" = "$unit" ]; then
+					ok "port 161 held by snmpd@$ns (pid $pid)"
+					continue
+				fi
+				bad "port 161 inside '$ns' is already taken by ${unit:-pid $pid}: ${cmd:-?}"
+				say "        snmpd@$ns cannot bind and exits with"
+				 say "        'Error opening specified endpoint'"
+				if [ -n "$unit" ]; then
+					say "        stop it first: systemctl disable --now $unit"
+				else
+					say "        kill it first: kill $pid"
+				fi
+			done
+		fi
+	fi
+
 	# Can snmpd create its unix socket at all?
 	for dir in /var/run/agentx-dataplane /var/run/agentx; do
 		[ -d "$dir" ] || continue
