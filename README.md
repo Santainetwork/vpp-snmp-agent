@@ -164,7 +164,19 @@ Each tagged release publishes prebuilt Linux archives **and** native packages bu
 | Package | Arch | Install |
 | --- | --- | --- |
 | `vpp-snmp-agent_<version>_<arch>.deb` | amd64, arm64 | `sudo dpkg -i ...deb` |
-| `vpp-snmp-agent-<version>.<arch>.rpm` | x86_64, aarch64 | `sudo rpm -i ...rpm` |
+| `vpp-snmp-agent-<version>-1.<arch>.rpm` | x86_64, aarch64 | `sudo rpm -i ...rpm` |
+
+One-liners for the latest release (`VERSION=v0.3.1`):
+```
+# Debian/Ubuntu (amd64; use arm64 on ARM)
+V=v0.3.1; curl -fsSLO https://github.com/Santainetwork/vpp-snmp-agent/releases/download/$V/vpp-snmp-agent_${V#v}_amd64.deb
+sudo dpkg -i vpp-snmp-agent_${V#v}_amd64.deb
+
+# RHEL/Fedora (x86_64; use aarch64 on ARM)
+V=v0.3.1; curl -fsSLO https://github.com/Santainetwork/vpp-snmp-agent/releases/download/$V/vpp-snmp-agent-${V#v}-1.x86_64.rpm
+sudo rpm -i vpp-snmp-agent-${V#v}-1.x86_64.rpm
+```
+Per-arch checksums are attached as `SHA256SUMS-amd64` / `SHA256SUMS-arm64`.
 
 Both ship `/usr/sbin/vpp-snmp-agent`, the three systemd units, and
 `/etc/vpp/vpp-snmp-agent.yaml` (marked as a config file, so upgrades keep local edits).
