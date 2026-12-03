@@ -1,0 +1,34 @@
+name: vpp-snmp-agent
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: SantaiNetwork <arcelo12@users.noreply.github.com>
+description: |
+  SNMP AgentX subagent exposing VPP interface statistics (IF-MIB) to Net-SNMP.
+  Polls VPP's binary API and stats segment, then serves ifTable/ifXTable over
+  AgentX to a local snmpd master agent. Read-only MIB.
+vendor: SantaiNetwork
+homepage: https://github.com/Santainetwork/vpp-snmp-agent
+license: BSD-2-Clause
+depends:
+  - snmpd
+overrides:
+  rpm:
+    depends:
+      - net-snmp
+contents:
+  - src: dist/vpp-snmp-agent
+    dst: /usr/sbin/vpp-snmp-agent
+    file_info:
+      mode: 0755
+  - src: packaging/systemd/vpp-snmp-agent.service
+    dst: /usr/lib/systemd/system/vpp-snmp-agent.service
+  - src: packaging/systemd/netns-dataplane.service
+    dst: /usr/lib/systemd/system/netns-dataplane.service
+  - src: packaging/systemd/snmpd-dataplane.service
+    dst: /usr/lib/systemd/system/snmpd-dataplane.service
+  - src: packaging/vpp-snmp-agent.yaml
+    dst: /etc/vpp/vpp-snmp-agent.yaml
+    type: config|noreplace

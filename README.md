@@ -50,7 +50,7 @@ snmpwalk -v3 -l authPriv -u monitoring -a SHA -A authpass -x AES -X privpass loc
 
 - **VPP** running with the `linux-cp` plugin enabled.
 - Read access to `/run/vpp/stats.sock` and read/write access to `/run/vpp/api.sock`. Typically
-  done by running the agent as group `vpp` (see `vpp-snmp-agent.service`).
+  done by running the agent as group `vpp` (see `packaging/systemd/vpp-snmp-agent.service`).
 - **Net-SNMP** (`apt install snmpd`) configured as AgentX master. Add to `snmpd.conf`:
   ```
   master  agentx
@@ -129,7 +129,7 @@ vpp-snmp-agent -a /var/agentx-dataplane/master -p 15s -c /etc/vpp/vpp-snmp-agent
 ## Configuration (optional)
 
 The `-c` flag points at a [vppcfg](https://github.com/pimvanpelt/vppcfg) YAML file. Only the
-`interfaces:` block is read; everything else is ignored. See `vpp-snmp-agent.yaml` for an example.
+`interfaces:` block is read; everything else is ignored. See `packaging/vpp-snmp-agent.yaml` for an example.
 
 Without a config file, the agent enumerates all VPP interfaces and sets `ifAlias` equal to
 `ifName`. With a config file:
@@ -145,16 +145,35 @@ Meant for Ubuntu/Debian. Install snmpd, copy the unit files, then disable the de
 and bring up the dataplane namespace stack:
 
 ```
-sudo cp vpp-snmp-agent.service /usr/lib/systemd/system/
-sudo cp snmpd-dataplane.service /usr/lib/systemd/system/
-sudo cp netns-dataplane.service /usr/lib/systemd/system/
-sudo cp vpp-snmp-agent.yaml /etc/vpp/vpp-snmp-agent.yaml
+sudo cp packaging/systemd/vpp-snmp-agent.service /usr/lib/systemd/system/
+sudo cp packaging/systemd/snmpd-dataplane.service /usr/lib/systemd/system/
+sudo cp packaging/systemd/netns-dataplane.service /usr/lib/systemd/system/
+sudo cp packaging/vpp-snmp-agent.yaml /etc/vpp/vpp-snmp-agent.yaml
 sudo systemctl daemon-reload
 sudo systemctl stop snmpd && sudo systemctl disable snmpd
 sudo systemctl enable --now netns-dataplane
 sudo systemctl enable --now snmpd-dataplane
 sudo systemctl enable --now vpp-snmp-agent
 ```
+
+## Packaging
+
+Each tagged release publishes prebuilt Linux archives **and** native packages built with
+[nfpm](https://nfpm.goreleaser.com):
+
+| Package | Arch | Install |
+| --- | --- | --- |
+| `vpp-snmp-agent_<version>_<arch>.deb` | amd64, arm64 | `sudo dpkg -i ...deb` |
+| `vpp-snmp-agent-<version>.<arch>.rpm` | x86_64, aarch64 | `sudo rpm -i ...rpm` |
+
+Both ship `/usr/sbin/vpp-snmp-agent`, the three systemd units, and
+`/etc/vpp/vpp-snmp-agent.yaml` (marked as a config file, so upgrades keep local edits).
+Debian packages depend on `snmpd`. Enable the stack after install:
+```
+sudo systemctl enable --now netns-dataplane snmpd-dataplane vpp-snmp-agent
+```
+
+Build packages locally: `make package` (requires `nfpm`, `go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest`).
 
 ## Support and contributions
 

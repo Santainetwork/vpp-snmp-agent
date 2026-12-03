@@ -1,2 +1,4 @@
 /vpp-snmp-agent
+dist/
+pkg/
 *.test
