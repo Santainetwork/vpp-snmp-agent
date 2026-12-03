@@ -151,6 +151,7 @@ sudo cp packaging/systemd/netns-dataplane.service /usr/lib/systemd/system/
 sudo cp packaging/vpp-snmp-agent.yaml /etc/vpp/vpp-snmp-agent.yaml
 sudo systemctl daemon-reload
 sudo systemctl stop snmpd && sudo systemctl disable snmpd
+# Only if nothing else already created /var/run/netns/dataplane:
 sudo systemctl enable --now netns-dataplane
 sudo systemctl enable --now snmpd-dataplane
 sudo systemctl enable --now vpp-snmp-agent
@@ -175,6 +176,39 @@ linux-cp TAPs, and `ifAlias`/`ifName` would never match what VPP sees. That is w
 A single-namespace setup is possible with no VPP `linux-cp` and no namespace: then just run
 `snmpd` plus `vpp-snmp-agent` in the host namespace (skip `netns-dataplane` and
 `snmpd-dataplane`, keep `master agentx` + `agentXSocket tcp:localhost:705` in `snmpd.conf`).
+
+### If the namespace already exists
+
+`netns-dataplane.service` is **opt-in and non-destructive**: it has
+`ConditionPathExists=!/var/run/netns/dataplane`, so when `/var/run/netns/dataplane` already
+exists (created by VPP, a VPP startup script, or another unit) the unit is skipped and the
+existing namespace is used as-is. It also has no `ExecStop`, so `systemctl stop` never deletes
+a namespace other services are using.
+
+`snmpd-dataplane.service` and `vpp-snmp-agent.service` both carry
+`ConditionPathExists=/var/run/netns/dataplane`, so they simply do not start if no namespace is
+present instead of failing or creating one.
+
+Check what you have before installing:
+```
+ip netns list                      # is 'dataplane' there?
+readlink /var/run/netns/dataplane  # is it a mountpoint/bind of some pid?
+systemctl status netns-dataplane vpp-snmp-agent 2>&1 | head
+```
+If the namespace exists and is managed elsewhere, install the package and just enable the two
+units that matter:
+```
+sudo systemctl enable --now snmpd-dataplane vpp-snmp-agent
+```
+Only enable `netns-dataplane` on hosts where nothing else creates the namespace.
+
+If your namespace is *not* named `dataplane`, override the namespace per drop-in instead of
+editing units (which the package would overwrite on upgrade):
+```
+sudo systemctl edit snmpd-dataplane vpp-snmp-agent
+# [Service]
+# NetworkNamespacePath=/var/run/netns/<your-ns>
+```
 
 ## Packaging
 

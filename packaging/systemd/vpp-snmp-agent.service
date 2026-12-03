@@ -1,7 +1,9 @@
 [Unit]
 Description=SNMP AgentX Daemon for VPP dataplane statistics (Go)
-After=network.target
+Documentation=https://github.com/Santainetwork/vpp-snmp-agent
 ConditionPathExists=/etc/snmp/snmpd.conf
+ConditionPathExists=/var/run/netns/dataplane
+After=network.target
 
 [Service]
 Type=simple

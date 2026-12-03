@@ -1,5 +1,6 @@
 [Unit]
 Description=Simple Network Management Protocol (SNMP) Daemon.
+ConditionPathExists=/var/run/netns/dataplane
 After=network.target
 ConditionPathExists=/etc/snmp/snmpd.conf
 

@@ -1,30 +1,33 @@
 [Unit]
-Description=Dataplane network namespace
+Description=Dataplane network namespace (only when absent)
+Documentation=https://github.com/Santainetwork/vpp-snmp-agent
 After=systemd-sysctl.service network-pre.target
 Before=network.target network-online.target
+
+# Opt-in unit. If /var/run/netns/dataplane already exists -- e.g. created by VPP
+# or by another unit -- this unit is skipped entirely and the existing namespace
+# is left untouched. It never deletes a namespace it did not create.
+ConditionPathExists=!/var/run/netns/dataplane
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 
-# PrivateNetwork will create network namespace which can be
-# used in JoinsNamespaceOf=.
+# PrivateNetwork makes a fresh namespace for this unit; the ExecStart lines below
+# bind-mount that namespace to /var/run/netns/dataplane so other units can join it
+# with NetworkNamespacePath=/var/run/netns/dataplane.
 PrivateNetwork=yes
 
-# To set `ip netns` name for this namespace, we create a second namespace
-# with required name, unmount it, and then bind our PrivateNetwork
-# namespace to it. After this we can use our PrivateNetwork as a named
-# namespace in `ip netns` commands.
-ExecStartPre=-/usr/bin/echo "Creating dataplane network namespace"
-ExecStart=-/usr/sbin/ip netns delete dataplane
+ExecStartPre=-/usr/sbin/ip netns delete dataplane
 ExecStart=-/usr/bin/mkdir -p /etc/netns/dataplane
 ExecStart=-/usr/bin/touch /etc/netns/dataplane/resolv.conf
-ExecStart=-/usr/sbin/ip netns add dataplane
+ExecStart=/usr/sbin/ip netns add dataplane
 ExecStart=-/usr/bin/umount /var/run/netns/dataplane
-ExecStart=-/usr/bin/mount --bind /proc/self/ns/net /var/run/netns/dataplane
-# Apply default sysctl for dataplane namespace
+ExecStart=/usr/bin/mount --bind /proc/self/ns/net /var/run/netns/dataplane
 ExecStart=-/usr/sbin/ip netns exec dataplane /usr/lib/systemd/systemd-sysctl
-ExecStop=-/usr/sbin/ip netns delete dataplane
+
+# No ExecStop: removing the namespace here would tear down whatever a later unit
+# (snmpd-dataplane, vpp-snmp-agent) is still using. Delete it manually if needed.
 
 [Install]
 WantedBy=multi-user.target
