@@ -25,6 +25,12 @@ repo builds a single static binary with no runtime Python dependency.
 
 ## Installation
 
+Installer (detects arch, verifies sha256, installs to `/usr/sbin`):
+```
+curl -fsSL https://raw.githubusercontent.com/Santainetwork/vpp-snmp-agent/main/install.sh | sudo sh
+```
+Pin a version: `sudo VERSION=v0.1.0 sh install.sh`, or set `PREFIX=/usr/local/bin`.
+
 Latest release prebuilds (Linux amd64 + arm64) are published at [GitHub Releases](https://github.com/Santainetwork/vpp-snmp-agent/releases). Download archive matching your server architecture, verify its `.sha256`, then install:
 ```
 VERSION=v0.1.0
@@ -56,6 +62,8 @@ Reproducible build:
 go build -trimpath -ldflags="-s -w" -o vpp-snmp-agent ./cmd/vpp-snmp-agent
 sudo cp vpp-snmp-agent /usr/sbin/
 ```
+
+Check the installed version:
 
 ```
 vpp-snmp-agent -version
