@@ -209,6 +209,28 @@ It verifies `master agentx`, `agentXSocket tcp:localhost:705`, duplicate `agenta
 whether `lo` is up with `127.0.0.1`/`::1` inside the namespace, whether port 705 is actually
 listening there, and the ownership of the AgentX socket directory.
 
+If the agent is running but the IF-MIB looks empty, separate the two layers:
+```
+sudo /usr/sbin/vpp-snmp-agent -dump      # what the agent would serve
+snmpwalk -v2c -c public 127.0.0.1 1.3.6.1.2.1.2.2.1.2
+```
+`-dump` prints one `OID type value` line per varbind, so an empty or short list
+means the collector found nothing (VPP API/statseg not visible from that
+namespace), while a long list that snmpwalk cannot see means an snmpd view or
+community problem.
+
+Debian/Ubuntu restrict the read communities to `view systemonly`, which only
+covers `.1.3.6.1.2.1.1` and `.1.3.6.1.2.1.25.1`, so IF-MIB answers
+`No Such Object` even though the subagent works. `install.sh` adds a `vppif`
+view covering ifTable/ifXView; if you manage snmpd.conf yourself, add:
+```
+view   vppif  included   .1.3.6.1.2.1.1
+view   vppif  included   .1.3.6.1.2.1.2
+view   vppif  included   .1.3.6.1.2.1.25.1
+view   vppif  included   .1.3.6.1.2.1.31.1.1
+rocommunity public default -V vppif
+```
+
 The two failure modes it catches:
 
 - `snmpd: Error opening specified endpoint "127.0.0.1"` — `lo` is down inside the namespace (a

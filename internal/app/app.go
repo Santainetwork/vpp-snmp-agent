@@ -22,6 +22,9 @@ type Options struct {
 	ConfigPath   string        // optional vppcfg YAML
 	Debug        bool          // verbose logging
 	AgentXDebug  bool          // PDU-level logging
+	// DumpOnly prints the collected dataset and exits, without touching
+	// AgentX. Useful to tell "agent has no data" from "snmpd view hides it".
+	DumpOnly bool
 }
 
 const (
@@ -104,6 +107,22 @@ func levelFor(debug bool) slog.Level {
 		return slog.LevelDebug
 	}
 	return slog.LevelInfo
+}
+
+// Dump prints every OID/value the agent would serve, then returns. The output
+// is one "OID type value" line per varbind, sorted by OID.
+func (a *App) Dump() error {
+	ds := a.update()
+	if ds == nil {
+		return fmt.Errorf("no data collected (VPP API/statseg unreachable?)")
+	}
+	oids, data := ds.Data()
+	for _, oid := range oids {
+		v := data[oid]
+		fmt.Printf("%s %d %v\n", oid, v.Type, v.Value)
+	}
+	fmt.Printf("# %d varbinds\n", len(oids))
+	return nil
 }
 
 // Run blocks: it registers IF-MIB subtrees, primes the dataset, then serves AgentX

@@ -35,6 +35,7 @@ func main() {
 		configPath  = flag.String("c", "", "Optional vppcfg YAML configuration file")
 		debug       = flag.Bool("d", false, "Enable debug logging")
 		agentxDebug = flag.Bool("dd", false, "Enable debug logging for AgentX PDUs")
+		dumpOIDs    = flag.Bool("dump", false, "Print the IF-MIB dataset the agent would serve, then exit")
 	)
 
 	flag.Usage = func() {
@@ -75,6 +76,13 @@ Examples:
 	})
 	if err != nil {
 		log.Fatalf("vpp-snmp-agent: initialization failed: %v", err)
+	}
+
+	if *dumpOIDs {
+		if err := app.Dump(); err != nil {
+			log.Fatalf("vpp-snmp-agent: dump failed: %v", err)
+		}
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

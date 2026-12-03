@@ -119,6 +119,26 @@ ensure_agentx_socket() {
 		printf 'agentXSocket tcp:localhost:705\n' >>"$conf"
 		echo "Added 'agentXSocket tcp:localhost:705' to $conf (backup kept)"
 	fi
+
+	# Debian/Ubuntu ship aggressive defaults: communities are restricted to the
+	# "systemonly" view (.1.3.6.1.2.1.1 and .1.3.6.1.2.1.25.1 only), so IF-MIB
+	# answers "No Such Object" even though the subagent is registered. Grant
+	# the interfaces trees (ifTable .2, ifXTable .31.1.1) through a dedicated
+	# view rather than unlocking everything.
+	if grep -qE '^[[:space:]]*view[[:space:]]+systemonly' "$conf"; then
+		if ! grep -qE '^[[:space:]]*view[[:space:]]+vppif' "$conf"; then
+			cp -a "$conf" "$conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
+			{
+				printf '\n# Added by vpp-snmp-agent: expose IF-MIB to the read communities\n'
+				printf 'view   vppif  included   .1.3.6.1.2.1.1\n'
+				printf 'view   vppif  included   .1.3.6.1.2.1.2\n'
+				printf 'view   vppif  included   .1.3.6.1.2.1.25.1\n'
+				printf 'view   vppif  included   .1.3.6.1.2.1.31.1.1\n'
+				printf 'rocommunity public default -V vppif\n'
+			} >>"$conf"
+			echo "Granted IF-MIB to community 'public' via view 'vppif' in $conf"
+		fi
+	fi
 }
 
 # Stop anything that would fight for udp/161 or the namespace.
