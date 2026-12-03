@@ -156,6 +156,26 @@ sudo systemctl enable --now snmpd-dataplane
 sudo systemctl enable --now vpp-snmp-agent
 ```
 
+## Why three units (netns-dataplane, snmpd-dataplane, vpp-snmp-agent)
+
+VPP's `linux-cp` plugin puts its TAP interfaces inside a dedicated network namespace (here
+`dataplane`), not in the host namespace. Everything that must talk to those interfaces has to be
+*inside* that namespace:
+
+| Unit | Namespace | Job |
+| --- | --- | --- |
+| `netns-dataplane` | creates `dataplane` | Creates/keeps the namespace alive via `PrivateNetwork=yes`, then bind-mounts it to `/var/run/netns/dataplane` so other units can join it |
+| `snmpd-dataplane` | `dataplane` | The SNMP master agent. Listens for SNMP on the dataplane addresses (the ones your NMS can reach through VPP) and listens for AgentX on `tcp:localhost:705` *inside* that namespace |
+| `vpp-snmp-agent` | `dataplane` | The subagent. Also inside the namespace, so `localhost:705` is the dataplane snmpd, and `/run/vpp/*.sock` (bind-mounted by VPP) is reachable |
+
+If snmpd ran in the host namespace instead, it would only see host interfaces, not the VPP
+linux-cp TAPs, and `ifAlias`/`ifName` would never match what VPP sees. That is why the stock
+`snmpd` unit is stopped and replaced by `snmpd-dataplane`.
+
+A single-namespace setup is possible with no VPP `linux-cp` and no namespace: then just run
+`snmpd` plus `vpp-snmp-agent` in the host namespace (skip `netns-dataplane` and
+`snmpd-dataplane`, keep `master agentx` + `agentXSocket tcp:localhost:705` in `snmpd.conf`).
+
 ## Packaging
 
 Each tagged release publishes prebuilt Linux archives **and** native packages built with
