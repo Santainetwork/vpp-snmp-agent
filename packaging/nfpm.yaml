@@ -38,3 +38,6 @@ contents:
     dst: /usr/lib/vpp-snmp-agent/prepare-agentx-dir.sh
     file_info:
       mode: 0755
+  # Documentation only: the package never installs anything under /etc/snmp.
+  - src: docs/snmpd.md
+    dst: /usr/share/doc/vpp-snmp-agent/snmpd.md

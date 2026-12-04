@@ -247,23 +247,12 @@ means the collector found nothing (VPP API/statseg not visible from that
 namespace), while a long list that snmpwalk cannot see means an snmpd view or
 community problem.
 
-Debian/Ubuntu restrict the read communities to `view systemonly`, which only
-covers `.1.3.6.1.2.1.1` and `.1.3.6.1.2.1.25.1`, so IF-MIB answers
-`No Such Object` even though the subagent works. `install.sh` adds a `vppif`
-view covering ifTable/ifXView; if you manage snmpd.conf yourself, add:
-```
-view   vppif  included   .1.3.6.1.2.1.1
-view   vppif  included   .1.3.6.1.2.1.2
-view   vppif  included   .1.3.6.1.2.1.25
-view   vppif  included   .1.3.6.1.2.1.31.1.1
-view   vppif  included   .1.3.6.1.4.1.2021
-view   vppif  included   .1.3.6.1.4.1.8072.9999.1
-rocommunity public default -V vppif
-```
-`.25` (HOST-RESOURCES) and `.2021` (UCD) are served by snmpd from the OS, which is where disk
-usage, CPU load and host memory come from. snmpd honours the **first** matching `rocommunity`
-line, so replace an existing `-V systemonly` one rather than appending (`install.sh` does this
-for you).
+Debian/Ubuntu restrict the read communities to `view systemonly`, which only covers
+`.1.3.6.1.2.1.1` and `.1.3.6.1.2.1.25.1`, so IF-MIB answers `No Such Object` even though the
+subagent works. Fixing that is a one-line edit in *your* `snmpd.conf`; see
+[docs/snmpd.md](docs/snmpd.md). Neither the packages nor `install.sh` ever write to
+`/etc/snmp`, so your communities and views are never touched — `install.sh` only prints what is
+missing.
 
 The two failure modes it catches:
 

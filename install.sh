@@ -104,54 +104,39 @@ fi
 
 echo "Using network namespace: ${NS}"
 
-# Make snmpd actually listen for AgentX on tcp:localhost:705. Without an
-# agentXSocket line snmpd only opens the default unix socket, and the agent
-# reports the unhelpful "connection refused".
-ensure_agentx_socket() {
+# /etc/snmp/snmpd.conf is yours: this installer never writes to it, and no
+# package ships a file there either. Instead it *reports* what is missing and
+# points at docs/snmpd.md.
+check_snmpd_config() {
 	conf=$SNMP_CONF
-	[ -f "$conf" ] || { echo "warning: $conf missing (apt install snmpd)"; return; }
+	if [ ! -f "$conf" ]; then
+		echo
+		echo "warning: $conf not found (apt install snmpd)"
+		return
+	fi
 
-	changed=0
-	backup() {
-		[ "$changed" -eq 0 ] && cp -a "$conf" "$conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null
-		changed=1
-	}
-
+	missing=""
 	grep -qE '^[[:space:]]*master[[:space:]]+agentx' "$conf" ||
-		{ backup; printf '\nmaster       agentx\n' >>"$conf"; echo "Added 'master agentx'"; }
-
-	grep -q 'tcp:localhost:705' "$conf" ||
-		{ backup; printf 'agentXSocket tcp:localhost:705\n' >>"$conf"; echo "Added 'agentXSocket tcp:localhost:705'"; }
-
-	# One view covering everything the agent plus snmpd should expose:
-	#   .1 / .25 / 2021     OS basics, HOST-RESOURCES (disk, CPU), UCD
-	#   .2 / .31.1.1        IF-MIB, served by this agent from VPP
-	#   .8072.9999.1        VPP-only gauges (heap memory, buffers, vector rate)
-	for oid in .1.3.6.1.2.1.1 .1.3.6.1.2.1.2 .1.3.6.1.2.1.25 \
-		.1.3.6.1.2.1.31.1.1 .1.3.6.1.4.1.2021 .1.3.6.1.4.1.8072.9999.1; do
+		missing="${missing}  master       agentx\n"
+	grep -qE "agentXSocket[^#]*tcp:(localhost|127\.0\.0\.1):705" "$conf" ||
+		missing="${missing}  agentXSocket tcp:localhost:705\n"
+	# Each subtree is checked on its own: a view that covers .31.1.1 but not
+	# .2 would otherwise pass and IF-MIB would stay half invisible.
+	for oid in .1.3.6.1.2.1.2 .1.3.6.1.2.1.31.1.1; do
 		esc=$(printf '%s' "$oid" | sed 's/\./\\./g')
-		grep -qE "^[[:space:]]*view[[:space:]]+vppif[[:space:]]+included[[:space:]]+${esc}\$" "$conf" && continue
-		backup
-		printf 'view   vppif  included   %s\n' "$oid" >>"$conf"
-		echo "Added 'view vppif included $oid'"
+		grep -qE "^[[:space:]]*view[[:space:]]+[^[:space:]]+[[:space:]]+included[[:space:]]+${esc}\$" "$conf" && continue
+		missing="${missing}  view <your-view> included $oid\n"
 	done
 
-	# snmpd honours the FIRST matching rocommunity line, so rewrite the
-	# restrictive default instead of appending a second, ignored one.
-	if grep -qE '^[[:space:]]*rocommunity[[:space:]]+public[[:space:]].*-V[[:space:]]+systemonly' "$conf"; then
-		backup
-		sed -i -E 's/^([[:space:]]*rocommunity[[:space:]]+public[[:space:]]+.*)-V[[:space:]]+systemonly/\1-V vppif/' "$conf"
-		echo "Pointed 'rocommunity public' at view vppif"
-	fi
-	grep -qE '^[[:space:]]*rocommunity[[:space:]]+public' "$conf" ||
-		{ backup; printf 'rocommunity public default -V vppif\n' >>"$conf"; echo "Added 'rocommunity public'"; }
-
-	if [ "$changed" -gt 0 ]; then
-		echo "snmpd.conf updated (backup: $conf.bak.*)"
+	if [ -n "$missing" ]; then
+		echo
+		echo "snmpd needs these lines in $conf (not added automatically):"
+		printf "%b" "$missing"
+		echo "See docs/snmpd.md for the full picture, including host storage/CPU views."
 	fi
 }
 
-# Stop anything that would fight for udp/161 or the namespace.
+# Stop anything that would fight for udp/161 or the namespace.# Stop anything that would fight for udp/161 or the namespace.
 disarm_conflicting_units() {
 	for u in snmpd.socket snmpd snmpd-dataplane; do
 		if systemctl is-enabled --quiet "$u" 2>/dev/null; then
@@ -161,7 +146,7 @@ disarm_conflicting_units() {
 	done
 }
 
-ensure_agentx_socket
+check_snmpd_config
 disarm_conflicting_units
 
 systemctl daemon-reload
