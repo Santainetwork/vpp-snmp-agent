@@ -254,10 +254,16 @@ view covering ifTable/ifXView; if you manage snmpd.conf yourself, add:
 ```
 view   vppif  included   .1.3.6.1.2.1.1
 view   vppif  included   .1.3.6.1.2.1.2
-view   vppif  included   .1.3.6.1.2.1.25.1
+view   vppif  included   .1.3.6.1.2.1.25
 view   vppif  included   .1.3.6.1.2.1.31.1.1
+view   vppif  included   .1.3.6.1.4.1.2021
+view   vppif  included   .1.3.6.1.4.1.8072.9999.1
 rocommunity public default -V vppif
 ```
+`.25` (HOST-RESOURCES) and `.2021` (UCD) are served by snmpd from the OS, which is where disk
+usage, CPU load and host memory come from. snmpd honours the **first** matching `rocommunity`
+line, so replace an existing `-V systemonly` one rather than appending (`install.sh` does this
+for you).
 
 The two failure modes it catches:
 

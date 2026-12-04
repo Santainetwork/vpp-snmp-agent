@@ -110,35 +110,44 @@ echo "Using network namespace: ${NS}"
 ensure_agentx_socket() {
 	conf=$SNMP_CONF
 	[ -f "$conf" ] || { echo "warning: $conf missing (apt install snmpd)"; return; }
-	grep -q '^[[:space:]]*master[[:space:]]\+agentx' "$conf" || {
-		printf '\nmaster       agentx\n' >>"$conf"
-		echo "Added 'master agentx' to $conf"
-	}
-	if ! grep -q "tcp:localhost:705" "$conf"; then
-		cp -a "$conf" "$conf.bak.$(date +%Y%m%d%H%M%S)"
-		printf 'agentXSocket tcp:localhost:705\n' >>"$conf"
-		echo "Added 'agentXSocket tcp:localhost:705' to $conf (backup kept)"
-	fi
 
-	# Debian/Ubuntu ship aggressive defaults: communities are restricted to the
-	# "systemonly" view (.1.3.6.1.2.1.1 and .1.3.6.1.2.1.25.1 only), so IF-MIB
-	# answers "No Such Object" even though the subagent is registered. Grant
-	# the interfaces trees (ifTable .2, ifXTable .31.1.1) through a dedicated
-	# view rather than unlocking everything.
-	if grep -qE '^[[:space:]]*view[[:space:]]+systemonly' "$conf"; then
-		if ! grep -qE '^[[:space:]]*view[[:space:]]+vppif' "$conf"; then
-			cp -a "$conf" "$conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
-			{
-				printf '\n# Added by vpp-snmp-agent: expose IF-MIB to the read communities\n'
-				printf 'view   vppif  included   .1.3.6.1.2.1.1\n'
-				printf 'view   vppif  included   .1.3.6.1.2.1.2\n'
-				printf 'view   vppif  included   .1.3.6.1.2.1.25.1\n'
-				printf 'view   vppif  included   .1.3.6.1.2.1.31.1.1\n'
-				printf 'view   vppif  included   .1.3.6.1.4.1.8072.9999.1\n'
-				printf 'rocommunity public default -V vppif\n'
-			} >>"$conf"
-			echo "Granted IF-MIB to community 'public' via view 'vppif' in $conf"
-		fi
+	changed=0
+	backup() {
+		[ "$changed" -eq 0 ] && cp -a "$conf" "$conf.bak.$(date +%Y%m%d%H%M%S)" 2>/dev/null
+		changed=1
+	}
+
+	grep -qE '^[[:space:]]*master[[:space:]]+agentx' "$conf" ||
+		{ backup; printf '\nmaster       agentx\n' >>"$conf"; echo "Added 'master agentx'"; }
+
+	grep -q 'tcp:localhost:705' "$conf" ||
+		{ backup; printf 'agentXSocket tcp:localhost:705\n' >>"$conf"; echo "Added 'agentXSocket tcp:localhost:705'"; }
+
+	# One view covering everything the agent plus snmpd should expose:
+	#   .1 / .25 / 2021     OS basics, HOST-RESOURCES (disk, CPU), UCD
+	#   .2 / .31.1.1        IF-MIB, served by this agent from VPP
+	#   .8072.9999.1        VPP-only gauges (heap memory, buffers, vector rate)
+	for oid in .1.3.6.1.2.1.1 .1.3.6.1.2.1.2 .1.3.6.1.2.1.25 \
+		.1.3.6.1.2.1.31.1.1 .1.3.6.1.4.1.2021 .1.3.6.1.4.1.8072.9999.1; do
+		esc=$(printf '%s' "$oid" | sed 's/\./\\./g')
+		grep -qE "^[[:space:]]*view[[:space:]]+vppif[[:space:]]+included[[:space:]]+${esc}\$" "$conf" && continue
+		backup
+		printf 'view   vppif  included   %s\n' "$oid" >>"$conf"
+		echo "Added 'view vppif included $oid'"
+	done
+
+	# snmpd honours the FIRST matching rocommunity line, so rewrite the
+	# restrictive default instead of appending a second, ignored one.
+	if grep -qE '^[[:space:]]*rocommunity[[:space:]]+public[[:space:]].*-V[[:space:]]+systemonly' "$conf"; then
+		backup
+		sed -i -E 's/^([[:space:]]*rocommunity[[:space:]]+public[[:space:]]+.*)-V[[:space:]]+systemonly/\1-V vppif/' "$conf"
+		echo "Pointed 'rocommunity public' at view vppif"
+	fi
+	grep -qE '^[[:space:]]*rocommunity[[:space:]]+public' "$conf" ||
+		{ backup; printf 'rocommunity public default -V vppif\n' >>"$conf"; echo "Added 'rocommunity public'"; }
+
+	if [ "$changed" -gt 0 ]; then
+		echo "snmpd.conf updated (backup: $conf.bak.*)"
 	fi
 }
 
