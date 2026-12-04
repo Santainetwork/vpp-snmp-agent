@@ -301,3 +301,19 @@ func detach(ctx context.Context) context.Context {
 	}
 	return ctx
 }
+
+// System returns VPP-only system gauges (memory, worker count, vector rate).
+// Values come from the stat segment, not the host, so they describe the VPP
+// process even when it runs in a namespace.
+func (c *Client) System(ctx context.Context) (*SystemSnapshot, error) {
+	snap, err := c.stats.System()
+	if err != nil {
+		c.log.Debug("vpp: system stats failed, reconnecting", "err", err)
+		c.stats.Reset()
+		snap, err = c.stats.System()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return snap, nil
+}

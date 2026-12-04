@@ -129,3 +129,13 @@ func splitArcs(oid string) []uint64 {
 	}
 	return out
 }
+
+// Merge copies every varbind from src into d, overwriting duplicates.
+func (d *DataSet) Merge(src *DataSet) {
+	if src == nil {
+		return
+	}
+	for oid, v := range src.data {
+		d.data[oid] = v
+	}
+}

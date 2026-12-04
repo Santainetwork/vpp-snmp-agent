@@ -139,6 +139,34 @@ Without a config file, the agent enumerates all VPP interfaces and sets `ifAlias
   `ifName` is rewritten to the LCP host-if (e.g. `tap3` becomes `e0`), and `ifAlias` becomes
   `LCP <phy-ifName>` (e.g. `LCP GigabitEthernet3/0/0.20011 (tap3)`).
 
+## VPP memory and CPU counters
+
+`snmpwalk` on the host shows snmpd's own MIBs (`hrStorage`, `hrProcessorLoad`) which read the
+**host** `/proc`. When VPP reserves 11G in hugepages/mmap, the host reports much less free
+memory, and those OIDs describe the OS, not VPP. That is not data from this agent.
+
+This agent publishes VPP's own numbers from the stat segment under a private subtree:
+
+| OID | Type | Meaning |
+| --- | --- | --- |
+| `.1.3.6.1.4.1.8072.9999.1.1.1.0` | Gauge32 | `vectorRate` vectors/s |
+| `.1.3.6.1.4.1.8072.9999.1.1.2.0` | Gauge32 | `numWorkerThreads` |
+| `.1.3.6.1.4.1.8072.9999.1.1.3.0` | Counter64 | `inputRate` |
+| `.1.3.6.1.4.1.8072.9999.1.2.1.0` | Counter64 | `memTotal` (sum of VPP heaps) |
+| `.1.3.6.1.4.1.8072.9999.1.2.2.0` | Counter64 | `memUsed` |
+| `.1.3.6.1.4.1.8072.9999.1.2.3.0` | Counter64 | `memFree` |
+| `.1.3.6.1.4.1.8072.9999.1.2.4.0` | Counter64 | `heapMmapTotal` reserved from the OS |
+| `.1.3.6.1.4.1.8072.9999.1.3.1.0` | Gauge32 | `buffersUsed` |
+| `.1.3.6.1.4.1.8072.9999.1.3.2.0` | Gauge32 | `buffersCached` |
+
+```
+snmpwalk -v2c -c public 127.0.0.1 1.3.6.1.4.1.8072.9999.1
+```
+Values come from `/mem/*` and `/sys/*` in VPP's stat segment, so `memTotal`/`memUsed` match
+`vppctl show memory` rather than `free -m`. CPU *percentage* is not in statseg; `vectorRate` and
+`numWorkerThreads` are the VPP-native load signals. Use the host's `hrProcessorLoad` only if you
+really want OS CPU.
+
 ## Running in production
 
 One command does everything (installs, patches `snmpd.conf`, disables conflicting units, enables

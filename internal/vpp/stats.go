@@ -146,3 +146,70 @@ func countersFromInterface(c api.InterfaceCounters) mib.CounterSet {
 		TXError:     c.TxErrors,
 	}
 }
+
+// SystemSnapshot carries the VPP-reported system gauges the MIB exposes.
+// Values come from the statseg (/mem/*, /sys/*) and VPP's node counters, never
+// from the host OS, so they describe the VPP process only.
+type SystemSnapshot struct {
+	VectorRate       uint64 // vectors/second, statseg /sys/vector_rate
+	NumWorkerThreads uint64 // statseg /sys/num_worker_threads
+	InputRate        uint64
+	MemTotal         uint64 // sum of /mem/*/total
+	MemUsed          uint64 // sum of /mem/*/used
+	MemFree          uint64 // sum of /mem/*/free
+	HeapTotal        uint64 // bytes reserved from the OS (mmap)
+	BuffersUsed      uint64 // /buffers/used
+	BuffersCached    uint64 // /buffers/cached
+}
+
+// System reads VPP-only system gauges. Memory is the sum of every VPP heap
+// reported in statseg (/mem/<heap>/total etc.), so it matches what
+// `vppctl show memory` reports rather than the host's free/total.
+func (s *StatsClient) System() (*SystemSnapshot, error) {
+	s.mu.Lock()
+	err := s.connectLocked()
+	conn := s.conn
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
+	out := &SystemSnapshot{}
+	sys := new(api.SystemStats)
+	if err := conn.GetSystemStats(sys); err == nil {
+		out.VectorRate = sys.VectorRate
+		out.NumWorkerThreads = sys.NumWorkerThreads
+		out.InputRate = sys.InputRate
+	}
+
+	mem := new(api.MemoryStats)
+	if err := conn.GetMemoryStats(mem); err == nil {
+		out.MemTotal, out.MemUsed, out.MemFree, out.HeapTotal = sumHeaps(mem)
+	}
+
+	buf := new(api.BufferStats)
+	if err := conn.GetBufferStats(buf); err == nil {
+		out.BuffersUsed, out.BuffersCached = sumBuffers(buf)
+	}
+	return out, nil
+}
+
+func sumHeaps(m *api.MemoryStats) (total, used, free, heapTotal uint64) {
+	for _, group := range []map[int]api.MemoryCounters{m.Stat, m.Main} {
+		for _, c := range group {
+			total += c.Total
+			used += c.Used
+			free += c.Free
+			heapTotal += c.TotalAlloc
+		}
+	}
+	return total, used, free, heapTotal
+}
+
+func sumBuffers(b *api.BufferStats) (used, cached uint64) {
+	for _, p := range b.Buffer {
+		used += uint64(p.Used)
+		cached += uint64(p.Cached)
+	}
+	return used, cached
+}

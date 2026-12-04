@@ -134,6 +134,7 @@ ensure_agentx_socket() {
 				printf 'view   vppif  included   .1.3.6.1.2.1.2\n'
 				printf 'view   vppif  included   .1.3.6.1.2.1.25.1\n'
 				printf 'view   vppif  included   .1.3.6.1.2.1.31.1.1\n'
+				printf 'view   vppif  included   .1.3.6.1.4.1.8072.9999.1\n'
 				printf 'rocommunity public default -V vppif\n'
 			} >>"$conf"
 			echo "Granted IF-MIB to community 'public' via view 'vppif' in $conf"

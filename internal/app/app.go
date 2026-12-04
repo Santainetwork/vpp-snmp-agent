@@ -30,6 +30,9 @@ type Options struct {
 const (
 	ifTableOID  = "1.3.6.1.2.1.2.2.1"
 	ifXTableOID = "1.3.6.1.2.1.31.1.1.1"
+	// vppSystemOID carries VPP-only gauges (memory, workers, vector rate),
+	// read from the stat segment instead of the host.
+	vppSystemOID = "1.3.6.1.4.1.8072.9999.1"
 )
 
 type App struct {
@@ -142,7 +145,7 @@ func (a *App) Stop() {
 
 // setup runs once from agentx.Agent before the serving loop starts.
 func (a *App) setup() bool {
-	a.agent.Register(ifTableOID, ifXTableOID)
+	a.agent.Register(ifTableOID, ifXTableOID, vppSystemOID)
 	return true
 }
 
@@ -155,7 +158,24 @@ func (a *App) update() *agentx.DataSet {
 		return nil
 	}
 	a.muLock(func() { a.lastPollErr, a.lastPollLog = "", time.Time{} })
-	return mib.Build(snap)
+
+	ds := mib.Build(snap)
+	if sys, err := a.vpp.System(a.ctx); err == nil {
+		ds.Merge(mib.BuildSystem(mib.SystemStats{
+			VectorRate:       sys.VectorRate,
+			NumWorkerThreads: sys.NumWorkerThreads,
+			InputRate:        sys.InputRate,
+			MemTotal:         sys.MemTotal,
+			MemUsed:          sys.MemUsed,
+			MemFree:          sys.MemFree,
+			HeapTotal:        sys.HeapTotal,
+			BuffersUsed:      sys.BuffersUsed,
+			BuffersCached:    sys.BuffersCached,
+		}))
+	} else {
+		a.logPollErr(err)
+	}
+	return ds
 }
 
 // muLock guards the throttling fields; AgentX calls update from its own loop.
