@@ -99,7 +99,15 @@ func (a *Agent) Run() error {
 		log.Println("[agentx] setup failed - exiting")
 		return ErrSetupFailed
 	}
+	// Prime the dataset once before accepting requests, so the first walk
+	// returns data instead of an empty MIB.
 	a.update()
+
+	// Refresh runs in its own goroutine. Polling VPP does a binary-API dump plus
+	// a statseg read, which can take hundreds of milliseconds; doing it inline
+	// stalls GET/GETNEXT handling and snmpd times out, which shows up as gaps
+	// and stair-steps in the poller's graphs.
+	go a.refreshLoop()
 
 	for {
 		select {
@@ -126,23 +134,28 @@ func (a *Agent) Run() error {
 			a.logThrottled("AgentX session open")
 		}
 
-		a.mu.Lock()
-		stale := time.Since(a.lastUpdate) > a.updateEvery
-		a.mu.Unlock()
-		if stale {
-			if !a.update() {
-				a.logThrottled("update failed, keeping previous dataset")
-				if !sleepOrStop(a.stopCh, time.Second) {
-					return nil
-				}
-			}
-		}
-
 		if err := a.net.Run(100 * time.Millisecond); err != nil {
 			log.Printf("[agentx] disconnecting due to exception: %v", err)
 			a.net.Disconnect()
 			if !sleepOrStop(a.stopCh, time.Second) {
 				return nil
+			}
+		}
+	}
+}
+
+// refreshLoop re-polls VPP on the configured period without blocking AgentX
+// request handling. A failed poll keeps the previous dataset and retries after
+// one second, so a flapping VPP does not freeze the served values.
+func (a *Agent) refreshLoop() {
+	for {
+		if !sleepOrStop(a.stopCh, a.updateEvery) {
+			return
+		}
+		for !a.update() {
+			a.logThrottled("update failed, keeping previous dataset")
+			if !sleepOrStop(a.stopCh, time.Second) {
+				return
 			}
 		}
 	}
