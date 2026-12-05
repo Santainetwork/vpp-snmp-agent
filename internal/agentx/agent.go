@@ -23,10 +23,9 @@ type Agent struct {
 	updateEvery time.Duration
 	debug       bool
 
-	mu         sync.Mutex
-	lastUpdate time.Time
-	stopCh     chan struct{}
-	doneCh     chan struct{}
+	mu     sync.Mutex
+	stopCh chan struct{}
+	doneCh chan struct{}
 	// lastMsg/lastMsgAt throttle the reconnect loop so a master agent that is
 	// down cannot fill the journal.
 	lastMsg   string
@@ -70,8 +69,8 @@ func (a *Agent) registerOne(oid string) {
 	a.oidList = append(a.oidList, oid)
 }
 
-// update mirrors Agent._update: call the update callback, push the dataset into
-// the network, and stamp the last successful update time.
+// update mirrors Agent._update: call the update callback and push the dataset
+// into the network.
 func (a *Agent) update() bool {
 	if a.updateFunc == nil {
 		return false
@@ -82,9 +81,6 @@ func (a *Agent) update() bool {
 	}
 	_, data := ds.Data()
 	a.net.Update(data)
-	a.mu.Lock()
-	a.lastUpdate = time.Now()
-	a.mu.Unlock()
 	return true
 }
 
